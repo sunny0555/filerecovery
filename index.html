@@ -25,7 +25,7 @@ button.ghost{background:#2a0000}
 button.ghost:hover{background:#4a0000}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .mono{font-size:13px;word-break:break-all;background:#2a0000;padding:10px}
-.big{font-size:22px;color:#fff;letter-spacing:1px}
+.big{font-size:20px;color:#fff;letter-spacing:2px;word-break:break-all}
 .hide{display:none}
 .err{color:#ff8888;font-size:13px;margin-top:8px}
 .muted{color:#c08080;font-size:12px}
@@ -81,9 +81,14 @@ a{color:#ffb0b0}
 
   <div class="card ok hide" id="s4">
     <label>PAYMENT CONFIRMED</label>
-    <div class="muted">Enter this recovery code on the locked screen to release your files.</div>
+    <div class="muted">Paste this recovery key into the locked screen to release your
+      files. It is 20 characters, case-insensitive, dashes optional.</div>
     <div class="big" id="unlock" style="margin-top:10px"></div>
-    <div class="row"><button class="ghost" onclick="copy('unlock')">COPY CODE</button></div>
+    <div class="row"><button class="ghost" onclick="copy('unlock')">COPY KEY</button></div>
+    <div class="muted" style="margin-top:10px">
+      Nothing on this page is stored. Copy the key now &mdash; if you close the tab you
+      can get it back by entering your ID here again.
+    </div>
   </div>
 </div>
 
@@ -123,10 +128,17 @@ async function hmacBytes(text){
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
 }
 
-const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
-
-async function unlockCode(c){
-  return hexOf(await hmacBytes(c)).slice(0, 6).toUpperCase();
+/* 20 base32 chars, low bits of the HMAC first, grouped 4-4-4-4-4.
+   Mirrors _b32() in the Python: same alphabet, same bit order. */
+async function recoveryKey(c){
+  const b = await hmacBytes("rec|" + c);
+  let n = 0n;
+  for (const x of b) n = (n << 8n) | BigInt(x);
+  let out = "";
+  for (let i = 0; i < 20; i++){
+    out += ALPHABET[Number((n >> BigInt(5 * i)) & 31n)];
+  }
+  return out.match(/.{4}/g).join("-");
 }
 
 function readHash(){
@@ -287,8 +299,7 @@ async function finish(txid){
   clearInterval(timer);
   clearInterval(tick);
   $("status").textContent = "confirmed in block — txid " + txid.slice(0, 16) + "…";
-  const up = await unlockCode(code);
-  $("unlock").textContent = up.slice(0, 3) + "-" + up.slice(3);
+  $("unlock").textContent = await recoveryKey(code);
   hide("s3");
   show("s4");
 }
@@ -311,4 +322,5 @@ function copy(id){
   }
 })();
 </script>
+</body>
 </html>
