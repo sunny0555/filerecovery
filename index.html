@@ -42,11 +42,11 @@ a{color:#ffb0b0}
 
   <div class="card" id="s1">
     <label>ENTER YOUR VICTIM ID</label>
-    <input id="code" placeholder="WSH-XXXX-NNNN" autocomplete="off" spellcheck="false">
+    <input id="code" placeholder="WSH-XXXX-XXXX-NNNN-X" autocomplete="off" spellcheck="false">
     <div class="row"><button onclick="lookup()">CONTINUE</button></div>
     <div class="err hide" id="e1"></div>
     <div class="muted" style="margin-top:10px">
-      The ID is displayed on the locked screen. Format WSH-XXXX-NNNN.
+      The ID is displayed on the locked screen. Format WSH-XXXX-XXXX-NNNN-X.
     </div>
   </div>
 
@@ -93,6 +93,7 @@ const SECRET  = "J7Jul8ByR748DyvNoIIto8CCgGlH0wnehQIq2KP7R7P29ywmtYG_8AJRIY5H21H
 const ADDRESS = "bc1qjy0xx5zn3sl3jzu9tz00k2xma4fqn2f8e2tedp";
 const BASE_USD = 50;
 const TOL = 2;
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /* --------------------------------------- */
 
 const PRICE_URL = "https://mempool.space/api/v1/prices";
@@ -105,22 +106,27 @@ const show = id => $(id).classList.remove("hide");
 const hide = id => $(id).classList.add("hide");
 
 function parse(c){
-  const m = /^WSH-([A-Z0-9]{4})-(\d{4})$/.exec(c.trim().toUpperCase());
+  const m = /^WSH-([A-Z0-9]{4})-([A-Z0-9]{4})-(\d{4})(?:-([A-Z0-9]))?$/
+              .exec(c.trim().toUpperCase());
   if (!m) return null;
-  return { ident: m[1], off: parseInt(m[2], 10) };
+  return { ident: m[1] + "-" + m[2], off: parseInt(m[3], 10), chk: m[4] || null };
 }
 
-function canonical(p){
+function bodyOf(p){
   return "WSH-" + p.ident + "-" + String(p.off).padStart(4, "0");
 }
 
-async function unlockCode(c){
+async function hmacBytes(text){
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw", enc.encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(c)));
-  const hex = [...sig].map(b => b.toString(16).padStart(2, "0")).join("");
-  return hex.slice(0, 6).toUpperCase();
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
+}
+
+const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+
+async function unlockCode(c){
+  return hexOf(await hmacBytes(c)).slice(0, 6).toUpperCase();
 }
 
 function readHash(){
@@ -175,11 +181,19 @@ async function lookup(){
   hide("e1");
   const p = parse($("code").value);
   if (!p){
-    $("e1").textContent = "Invalid ID. Expected format WSH-XXXX-NNNN.";
+    $("e1").textContent = "Invalid ID. Expected format WSH-XXXX-XXXX-NNNN-X.";
     show("e1");
     return;
   }
-  code = canonical(p);
+
+  const body = bodyOf(p);
+  const chk = ALPHABET[(await hmacBytes(body))[0] % 32];
+  if (p.chk && p.chk !== chk){
+    $("e1").textContent = "ID checksum is wrong — check for a typo.";
+    show("e1");
+    return;
+  }
+  code = body + "-" + chk;
 
   const h = readHash();
   if (h.d) setDeadline(h.d);
@@ -202,7 +216,7 @@ async function lookup(){
       $("addr").textContent = ADDRESS;
       $("mempool").href = "https://mempool.space/address/" + ADDRESS;
       show("s2");
-      $("satsIn").addEventListener("input", onManual);
+      $("satsIn").oninput = onManual;
       $("status").textContent = "price feed unreachable — type the amount from your locked screen.";
       show("s3");
       return;
